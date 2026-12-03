@@ -1,6 +1,6 @@
 # XDGAME 游戏评分助手
 
-在 [XDGAME](https://www.xdgame.com/) 游戏列表和更新记录中直接显示小黑盒评分、Steam 全语言好评率、评价人数和当前在线人数的 Tampermonkey 用户脚本。
+在 [XDGAME](https://www.xdgame.com/) 游戏列表、搜索结果和更新记录/天梯排名中直接显示小黑盒评分、Steam 全语言好评率、评价人数和当前在线人数的 Tampermonkey 用户脚本。
 
 [简体中文](#简体中文) · [English](#english) · [日本語](#日本語)
 
@@ -37,8 +37,8 @@
 
 ### 主要特点
 
-- 自动识别 XDGAME 游戏卡片中的 Steam AppID。
-- 支持游戏列表和[更新记录/天梯排名](https://www.xdgame.com/update/)页面，包括切换后的各个排行榜标签。
+- 自动识别 XDGAME 游戏卡片中的 Steam AppID（适配新版镜像 CDN 链接与缩略图属性）。
+- 支持新版游戏列表、分类列表、搜索结果以及[更新记录/天梯排名](https://www.xdgame.com/update/)页面（包括切换后的各个排行榜标签，并自动跳过工具补丁列表）。
 - 更新记录页面采用固定宽度评分区，长游戏名自动省略并保留悬停完整标题，使每一行保持对齐。
 - 缩略图没有 Steam AppID 时，会从 XDGAME 游戏详情页补充识别并在本地缓存结果。
 - Steam 卡片使用固定蓝色背景，不随好评率改变颜色。
@@ -85,7 +85,7 @@
 
 - Tampermonkey
 - Chrome / Edge / Firefox 等支持 Tampermonkey 的现代浏览器
-- XDGAME 游戏列表、更新记录/天梯排名页面及包含相同游戏卡片结构的页面
+- XDGAME 新版游戏列表、分类页、搜索结果、更新记录/天梯排名页面及包含相同游戏卡片结构的页面
 
 ### 免责声明
 
@@ -126,8 +126,8 @@ Example layout:
 
 ### Features
 
-- Detects the Steam AppID automatically from each XDGAME game card.
-- Supports the game list and the [Updates/Ranking](https://www.xdgame.com/update/) page, including every ranking tab after it is selected.
+- Detects the Steam AppID automatically from each XDGAME game card (including updated mirror CDN URLs and thumbnail attributes).
+- Supports the redesigned game lists, category lists, search results, and the [Updates/Ranking](https://www.xdgame.com/update/) page, including every ranking tab after switching (while automatically skipping the tools/patches list).
 - Uses a fixed-width rating area on the Updates page. Long titles are truncated consistently, while the complete title remains available on hover.
 - Falls back to the XDGAME game detail page when a thumbnail does not contain a Steam AppID and caches the resolved ID locally.
 - Uses a fixed blue background for the Steam card, independent of its rating.
@@ -172,7 +172,7 @@ If old data remains after an update, open the script menu from Tampermonkey and 
 
 - Tampermonkey
 - Modern browsers that support Tampermonkey, including Chrome, Edge, and Firefox
-- XDGAME game lists, the Updates/Ranking page, and pages using the same game-card structure
+- XDGAME redesigned game lists, category pages, search results, Updates/Ranking page, and pages using the same game-card structure
 
 ### Disclaimer
 
@@ -213,8 +213,8 @@ XDGAME の各ゲームカードに、次の3種類の情報カードを追加し
 
 ### 主な特徴
 
-- XDGAME のゲームカードから Steam AppID を自動認識します。
-- ゲーム一覧と[更新履歴・ランキング](https://www.xdgame.com/update/)ページに対応し、切り替え後の各ランキングタブでも動作します。
+- XDGAME のゲームカードから Steam AppID を自動認識します（新しいミラーCDN URL やサムネイル属性にも対応）。
+- リニューアル後のゲーム一覧、カテゴリ一覧、検索結果、および[更新履歴・ランキング](https://www.xdgame.com/update/)ページに対応し、切り替え後の各ランキングタブでも動作します（ツール・パッチ一覧は自動で除外）。
 - 更新履歴ページでは評価欄の幅を固定し、長いゲーム名を省略表示して各行を揃えます。完全なタイトルはマウスを重ねると確認できます。
 - サムネイルに Steam AppID がない場合は XDGAME のゲーム詳細ページから補完し、結果をローカルにキャッシュします。
 - Steam カードは評価に関係なく固定の青い背景を使用します。
@@ -259,7 +259,7 @@ XDGAME の各ゲームカードに、次の3種類の情報カードを追加し
 
 - Tampermonkey
 - Chrome、Edge、Firefox など、Tampermonkey に対応するモダンブラウザ
-- XDGAME のゲーム一覧、更新履歴・ランキングページ、および同じゲームカード構造を使用するページ
+- XDGAME のリニューアル後ゲーム一覧、カテゴリページ、検索結果、更新履歴・ランキングページ、および同じゲームカード構造を使用するページ
 
 ### 免責事項
 
@@ -272,6 +272,15 @@ XDGAME の各ゲームカードに、次の3種類の情報カードを追加し
 ---
 
 ## 更新记录 / Changelog / 更新履歴
+
+### v2.2.0
+
+- 适配 XDGAME 全新改版后的游戏列表（`pc-library`）、更新记录/天梯排名（`ladder-page`）与搜索结果页结构。
+- Adapted to XDGAME's redesigned game list (`pc-library`), Updates/Ranking (`ladder-page`), and search results layouts.
+- XDGAME のリニューアル後のゲーム一覧（`pc-library`）、更新履歴・ランキング（`ladder-page`）、検索結果ページに対応しました。
+- 支持新版镜像 CDN 资源路径、`data-thumb` 属性与 `hidden` 切换的排行榜标签，并自动跳过工具补丁列表及缓存无 Steam AppID 的条目的查询结果。
+- Added support for updated mirror CDN asset URLs, `data-thumb` attributes, `hidden`-based ranking tab switching, automatic skipping of the tools list, and caching of empty AppID lookups.
+- 新しいミラー CDN URL、`data-thumb` 属性、`hidden` 属性によるランキングタブ切り替えに対応し、ツール一覧の自動除外と AppID 未検出結果のキャッシュを追加しました。
 
 ### v2.1.0
 

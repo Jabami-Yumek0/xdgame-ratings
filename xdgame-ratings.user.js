@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         XDGAME 游戏评分助手
 // @namespace    https://www.xdgame.com/
-// @version      2.1.0
-// @description  在 XDGAME 游戏列表和更新记录中显示小黑盒评分、全语言好评率与当前在线人数。
+// @version      2.2.0
+// @description  在 XDGAME 游戏列表、搜索结果和更新记录/天梯排名中显示小黑盒评分、全语言好评率与当前在线人数。
 // @author       LIU
 // @homepageURL  https://github.com/Jabami-Yumek0/xdgame-ratings
 // @supportURL   https://github.com/Jabami-Yumek0/xdgame-ratings/issues
@@ -25,7 +25,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "2.1.0";
+  const VERSION = "2.2.0";
   const CACHE_PREFIX = "xdgr:v3:rating:";
   const CACHE_TTL_MS = 15 * 60 * 1000;
   const REQUEST_TIMEOUT_MS = 12_000;
@@ -38,6 +38,7 @@
   };
 
   let activeRequests = 0;
+  let scanTimer = null;
   const queue = [];
   const pendingRequests = new Map();
   const pendingAppIdRequests = new Map();
@@ -84,10 +85,61 @@
     GM_registerMenuCommand(`ℹ️ 当前版本 ${VERSION}`, () => {});
   }
 
-  function scanCards() {
-    const cards = document.querySelectorAll(
-      ".game-list > li, .update-page .tab-panel.ing > li"
+  function isToolsLibraryPage() {
+    return Boolean(document.body?.classList.contains("library-tools"))
+      || /^\/list\/3(?:\/|$)/.test(location.pathname);
+  }
+
+  function getCardElements() {
+    const cards = new Set();
+
+    if (!isToolsLibraryPage()) {
+      for (const card of document.querySelectorAll("ul.pl-grid > li.pl-card")) {
+        cards.add(card);
+      }
+    }
+
+    const ladderCards = document.querySelectorAll(
+      "ul.ld-recent:not([hidden]) > li:not(.ld-day), ul.ld-ranks:not([hidden]) > li"
     );
+    let hasLadderCards = false;
+    for (const card of ladderCards) {
+      if (card.querySelector(':scope > a.ld-entry[href*="/game/"]')) {
+        cards.add(card);
+        hasLadderCards = true;
+      }
+    }
+    if (hasLadderCards && document.body) {
+      document.body.classList.add("xdgr-ladder-active");
+    }
+
+    for (const card of document.querySelectorAll("ul.search-card-grid > li.search-card.is-game")) {
+      cards.add(card);
+    }
+
+    for (const card of document.querySelectorAll(".game-list > li, .update-page .tab-panel.ing > li")) {
+      cards.add(card);
+    }
+
+    return [...cards];
+  }
+
+  function getCardTitle(card) {
+    return card.querySelector(".pl-title, .ld-title, .src-title, .tit")?.textContent?.trim() || "";
+  }
+
+  function scheduleScan() {
+    if (scanTimer !== null) {
+      clearTimeout(scanTimer);
+    }
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      scanCards();
+    }, 50);
+  }
+
+  function scanCards() {
+    const cards = getCardElements();
     for (const card of cards) {
       if (card.dataset.xdgrState) {
         continue;
@@ -98,7 +150,7 @@
       renderLoading(container);
 
       enqueue(async () => {
-        const title = card.querySelector(".tit")?.textContent?.trim() || "";
+        const title = getCardTitle(card);
         try {
           const appId = await resolveSteamAppId(card);
           if (!appId) {
@@ -118,13 +170,36 @@
     }
   }
 
+  function getGameDetailLink(card) {
+    return card.querySelector('a.pl-title[href*="/game/"]')
+      || card.querySelector('a.pl-cover[href*="/game/"]')
+      || card.querySelector(':scope > a.ld-entry[href*="/game/"]')
+      || card.querySelector('.src-title[href*="/game/"]')
+      || card.querySelector('a.src-cover[href*="/game/"]')
+      || card.querySelector(':scope > a.tit[href*="/game/"]')
+      || card.querySelector('a[href*="/game/"]');
+  }
+
+  function extractSteamAppIdFromText(text) {
+    if (!text) {
+      return null;
+    }
+    const match = text.match(/\/store_item_assets\/steam\/apps\/(\d+)\//i)
+      || text.match(/\/steam\/apps\/(\d+)\//i)
+      || text.match(/\/community_assets\/images\/apps\/(\d+)\//i)
+      || text.match(/\/apps\/(\d+)\//i)
+      || text.match(/\/store_trailers\/(\d+)\//i)
+      || text.match(/store\.steampowered\.com\/app\/(\d+)\b/i);
+    return match ? match[1] : null;
+  }
+
   async function resolveSteamAppId(card) {
     const directAppId = findSteamAppId(card);
     if (directAppId) {
       return directAppId;
     }
 
-    const gameLink = card.querySelector(':scope > a.tit[href*="/game/"]');
+    const gameLink = getGameDetailLink(card);
     if (!gameLink) {
       return null;
     }
@@ -135,6 +210,9 @@
     if (/^\d+$/.test(String(cached?.appId || ""))) {
       return String(cached.appId);
     }
+    if (cached && cached.appId === null && Date.now() - cached.savedAt < CACHE_TTL_MS) {
+      return null;
+    }
 
     if (pendingAppIdRequests.has(gameUrl.pathname)) {
       return pendingAppIdRequests.get(gameUrl.pathname);
@@ -142,9 +220,7 @@
 
     const request = fetchSteamAppIdFromGamePage(gameUrl.href)
       .then((appId) => {
-        if (appId) {
-          GM_setValue(cacheKey, { appId, savedAt: Date.now() });
-        }
+        GM_setValue(cacheKey, { appId: appId || null, savedAt: Date.now() });
         return appId;
       })
       .finally(() => pendingAppIdRequests.delete(gameUrl.pathname));
@@ -165,11 +241,7 @@
       }
       const html = await response.text();
       const article = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] || "";
-      const scope = article || html;
-      const match = scope.match(/\/steam\/apps\/(\d+)\//i)
-        || scope.match(/\/store_item_assets\/steam\/apps\/(\d+)\//i)
-        || scope.match(/\/store_trailers\/(\d+)\//i);
-      return match ? match[1] : null;
+      return extractSteamAppIdFromText(article) || extractSteamAppIdFromText(html);
     } catch (error) {
       if (error?.name === "AbortError") {
         throw new Error("XDGAME 详情页请求超时");
@@ -182,12 +254,11 @@
 
   function findSteamAppId(card) {
     for (const image of card.querySelectorAll("img")) {
-      for (const attr of ["src", "data-original", "data-src"]) {
+      for (const attr of ["src", "data-thumb", "data-original", "data-src", "data-gallery-src"]) {
         const value = image.getAttribute(attr) || "";
-        const match = value.match(/\/steam\/apps\/(\d+)\//i)
-          || value.match(/\/apps\/(\d+)\//i);
-        if (match) {
-          return match[1];
+        const appId = extractSteamAppIdFromText(value);
+        if (appId) {
+          return appId;
         }
       }
     }
@@ -742,18 +813,35 @@
     return Number.isFinite(parsed) ? parsed : null;
   }
 
+  function isLadderCard(card) {
+    return card.matches("ul.ld-recent > li, ul.ld-ranks > li");
+  }
+
   function ensureContainer(card, appId) {
-    let container = card.querySelector(":scope > .xdgr-ratings");
+    let container = card.querySelector(":scope > .xdgr-ratings, :scope > .src-content > .xdgr-ratings");
     if (!container) {
       container = document.createElement("div");
       container.className = "xdgr-ratings";
       container.dataset.appId = appId;
-      const insertionPoint = card.closest(".update-page")
-        ? card.querySelector(":scope > .link")
-        : card.querySelector(":scope > .data");
-      card.insertBefore(container, insertionPoint || null);
+
+      if (card.matches(".pl-card")) {
+        const insertionPoint = card.querySelector(":scope > .pl-meta");
+        card.insertBefore(container, insertionPoint || null);
+      } else if (card.matches(".search-card")) {
+        const host = card.querySelector(":scope > .src-content") || card;
+        const insertionPoint = host.querySelector(".src-meta");
+        host.insertBefore(container, insertionPoint || null);
+      } else if (isLadderCard(card)) {
+        card.appendChild(container);
+      } else {
+        const insertionPoint = card.closest(".update-page")
+          ? card.querySelector(":scope > .link")
+          : card.querySelector(":scope > .data");
+        card.insertBefore(container, insertionPoint || null);
+      }
+
       card.classList.add("xdgr-has-ratings");
-      const title = card.querySelector(":scope > .tit");
+      const title = card.querySelector(".pl-title, .ld-title, .src-title, :scope > .tit");
       if (title && !title.title) {
         title.title = title.textContent.trim();
       }
@@ -1025,26 +1113,40 @@
     }
   }
 
+  function isExtensionNode(node) {
+    return node.nodeType === 1
+      && (node.classList?.contains("xdgr-ratings")
+        || node.classList?.contains("xdgr-stat-card")
+        || node.classList?.contains("xdgr-status")
+        || Boolean(node.closest?.(".xdgr-ratings")));
+  }
+
   function observePage() {
     const observer = new MutationObserver((mutations) => {
       const shouldScan = mutations.some((mutation) => {
         if (mutation.type === "childList" && mutation.addedNodes.length > 0) {
-          return true;
+          return [...mutation.addedNodes].some((node) => !isExtensionNode(node));
         }
-        return mutation.type === "attributes"
-          && mutation.target.matches?.(".update-page .tab-panel")
+        if (mutation.type !== "attributes") {
+          return false;
+        }
+        if (mutation.target.matches?.(".ld-recent, .ld-ranks")) {
+          return !mutation.target.hidden;
+        }
+        return mutation.target.matches?.(".update-page .tab-panel")
           && mutation.target.classList.contains("ing");
       });
       if (shouldScan) {
-        scanCards();
+        scheduleScan();
       }
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class"],
+      attributeFilter: ["class", "hidden"],
       childList: true,
       subtree: true
     });
+    window.addEventListener("hashchange", scheduleScan);
   }
 
   function addStyles() {
@@ -1058,6 +1160,44 @@
         order: 4;
         padding: 5px 7px 2px;
         width: 100%;
+      }
+
+      .pl-card > .xdgr-ratings {
+        min-height: 50px;
+        order: 0;
+        padding: 0 10px 8px;
+      }
+
+      .search-card .src-content > .xdgr-ratings {
+        min-height: 50px;
+        order: 0;
+        padding: 4px 0 6px;
+      }
+
+      @container (max-width: 220px) {
+        .pl-card > .xdgr-ratings,
+        .search-card .src-content > .xdgr-ratings {
+          gap: 4px;
+          grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+        }
+
+        .pl-card .xdgr-stat-icon,
+        .search-card .xdgr-stat-icon {
+          height: 14px;
+          width: 14px;
+        }
+
+        .pl-card .xdgr-stat-value,
+        .search-card .xdgr-stat-value {
+          font-size: 13px;
+        }
+
+        .pl-card .xdgr-stat-card.online .xdgr-stat-value,
+        .pl-card .xdgr-stat-card.wishlist .xdgr-stat-value,
+        .search-card .xdgr-stat-card.online .xdgr-stat-value,
+        .search-card .xdgr-stat-card.wishlist .xdgr-stat-value {
+          font-size: 12px;
+        }
       }
 
       .xdgr-stat-card {
@@ -1234,6 +1374,57 @@
         width: 104px;
       }
 
+      .ld-recent > li.xdgr-has-ratings,
+      .ld-ranks > li.xdgr-has-ratings {
+        align-items: center;
+        background: var(--surface, #fff);
+        border-bottom: 1px solid var(--line, #dce1e8);
+        display: flex;
+        min-height: 62px;
+      }
+
+      .ld-recent > li.xdgr-has-ratings:hover,
+      .ld-ranks > li.xdgr-has-ratings:hover {
+        background: var(--wash, #e9f1ff);
+      }
+
+      .ld-recent > li.xdgr-has-ratings > a.ld-entry,
+      .ld-ranks > li.xdgr-has-ratings > a.ld-entry {
+        background: transparent;
+        border-bottom: 0;
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .ld-recent > li.xdgr-has-ratings > a.ld-entry:hover,
+      .ld-recent > li.xdgr-has-ratings > a.ld-entry:focus-visible,
+      .ld-ranks > li.xdgr-has-ratings > a.ld-entry:hover,
+      .ld-ranks > li.xdgr-has-ratings > a.ld-entry:focus-visible {
+        background: transparent;
+      }
+
+      .ld-recent > li.xdgr-has-ratings .ld-title,
+      .ld-ranks > li.xdgr-has-ratings .ld-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .ld-recent > li.xdgr-has-ratings > .xdgr-ratings,
+      .ld-ranks > li.xdgr-has-ratings > .xdgr-ratings {
+        align-self: center;
+        flex: 0 0 238px;
+        gap: 5px;
+        min-height: 50px;
+        order: 0;
+        padding: 6px 14px 6px 0;
+        width: 238px;
+      }
+
+      body.xdgr-ladder-active .ld-columns {
+        padding-right: 252px;
+      }
+
       body.dark .xdgr-stat-sub,
       html.dark .xdgr-stat-sub,
       body.night .xdgr-stat-sub,
@@ -1248,7 +1439,42 @@
         color: #d6d9dc;
       }
 
+      body.night .xdgr-status.error,
+      body.dark .xdgr-status.error,
+      html.dark .xdgr-status.error {
+        background: #3b2427;
+        color: #ff8a8a;
+      }
+
       @media screen and (max-width: 800px) {
+        .pl-card > .xdgr-ratings {
+          padding: 0 8px 6px;
+        }
+
+        .ld-recent > li.xdgr-has-ratings,
+        .ld-ranks > li.xdgr-has-ratings {
+          align-items: stretch;
+          flex-direction: column;
+          min-height: 0;
+        }
+
+        .ld-recent > li.xdgr-has-ratings .ld-title,
+        .ld-ranks > li.xdgr-has-ratings .ld-title {
+          white-space: normal;
+        }
+
+        .ld-recent > li.xdgr-has-ratings > .xdgr-ratings,
+        .ld-ranks > li.xdgr-has-ratings > .xdgr-ratings {
+          flex: 0 0 auto;
+          min-height: 54px;
+          padding: 0 8px 8px;
+          width: 100%;
+        }
+
+        body.xdgr-ladder-active .ld-columns {
+          padding-right: 8px;
+        }
+
         .update-page .left.update > ul li.xdgr-has-ratings {
           min-height: 0;
         }
